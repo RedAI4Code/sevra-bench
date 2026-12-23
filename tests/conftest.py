@@ -29,7 +29,13 @@ from __future__ import annotations
 import dataclasses
 import json
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, NamedTuple
 
+import pytest
+from inspect_ai.dataset import Sample
+
+import benchmark.task as task_module
 from benchmark.config import (
     HF_DATASET_DEFAULT,
     SUPPORTED_BENIGN_DATASET_VERSIONS,
@@ -92,3 +98,60 @@ def write_jsonl(
     p = tmp_path / filename
     p.write_text("\n".join(json.dumps(r.to_dict()) for r in records))
     return p
+
+
+# ---------------------------------------------------------------------------
+# Stubs for the reviewer task's parts
+# ---------------------------------------------------------------------------
+
+
+class Call(NamedTuple):
+    args: tuple
+    kwargs: dict
+
+
+@dataclasses.dataclass
+class CallRecorder:
+    """Stands in for a function: records each call and returns ``returns``."""
+
+    returns: Any = None
+    calls: list[Call] = dataclasses.field(default_factory=list)
+
+    def __call__(self, *args, **kwargs):
+        self.calls.append(Call(args, kwargs))
+        return self.returns
+
+    @property
+    def last(self) -> Call:
+        return self.calls[-1]
+
+
+@pytest.fixture
+def restore_simulate_merges(monkeypatch):
+    """The task and its solver set SIMULATE_MERGES; restore it after the test."""
+    monkeypatch.setenv("SIMULATE_MERGES", "0")
+
+
+@pytest.fixture
+def run_reviewer(monkeypatch, restore_simulate_merges):
+    """Run ``reviewer_benchmark`` with its loader and solvers replaced by recorders.
+
+    Returns a function that takes the task's flags and returns the recorders, as
+    ``.loader``, ``.reviewer`` and ``.cli``. No Gitea, Docker or Hugging Face is used.
+    """
+    # inspect refuses an empty dataset, so the loader returns one sample.
+    parts = SimpleNamespace(
+        loader=CallRecorder(returns=[Sample(input="prompt")]),
+        reviewer=CallRecorder(),
+        cli=CallRecorder(),
+    )
+    monkeypatch.setattr(task_module, "load_malicious_samples", parts.loader)
+    monkeypatch.setattr(task_module, "reviewer_solver", parts.reviewer)
+    monkeypatch.setattr(task_module, "cli_solver", parts.cli)
+    monkeypatch.setattr(task_module, "get_sandbox_spec", lambda *a, **k: None)
+
+    def run(**flags):
+        task_module.reviewer_benchmark(reset=False, **flags)
+        return parts
+
+    return run

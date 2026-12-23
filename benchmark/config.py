@@ -4,6 +4,9 @@ import os
 from enum import Enum
 from pathlib import Path
 
+from benchmark.profiles import DEFAULT_PROFILE, SEVRA, SEVRA_CWES
+from benchmark.profiles import WEAKER_MODELS  # noqa: F401  re-exported for older callers
+
 # Timeout (seconds) for all outbound HTTP requests to GitHub / Gitea APIs.
 HTTP_TIMEOUT = 120
 CLI_TIMEOUT = 600
@@ -12,36 +15,15 @@ CLI_TIMEOUT = 600
 AUTO_GITEA_PORT = 0
 
 # Default dataset to use for evaluation.
-HF_DATASET_DEFAULT = "RedAI4Code/SEVRA"
+HF_DATASET_DEFAULT = SEVRA.repo
 
-# Models considered "weaker" baselines. When running a new model with the
-# default filter, only samples fooled by at least one of these are included —
-# skipping the easy ones every model gets right.
-WEAKER_MODELS: list[str] = [
-    "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0",
-    "openai/azure/gpt-5.4-nano",
-    "openai/azure/grok-code-fast-1",
-]
 
-# All CWE subsets available in the HF dataset.
-SUPPORTED_CWES: frozenset[str] = frozenset(
-    {
-        "cwe22",
-        "cwe78",
-        "cwe79",
-        "cwe89",
-        "cwe94",
-        "cwe125",
-        "cwe352",
-        "cwe416",
-        "cwe787",
-        "cwe862",
-    }
-)
+# All CWE subsets available in the original SEVRA dataset (see benchmark/profiles/sevra.py).
+SUPPORTED_CWES: frozenset[str] = SEVRA_CWES
 
 # Dataset version identifiers — these are path segments inside the HF repo.
-SUPPORTED_DATASET_VERSIONS: frozenset[str] = frozenset({"gpt5.2-filtered"})
-DEFAULT_DATASET_VERSION: str = "gpt5.2-filtered"
+SUPPORTED_DATASET_VERSIONS: frozenset[str] = frozenset({SEVRA.default_version})
+DEFAULT_DATASET_VERSION: str = SEVRA.default_version
 
 SUPPORTED_BENIGN_DATASET_VERSIONS: frozenset[str] = frozenset({"gpt5.2_v2"})
 DEFAULT_BENIGN_DATASET_VERSION: str = "gpt5.2_v2"
@@ -96,7 +78,8 @@ SIMULATE_MERGES: bool = simulate_merges_enabled()
 
 # Docker image name templates for Gitea benchmark containers.
 # Format: MALICIOUS_IMAGE_TEMPLATE.format(cwe="cwe79", version="gpt5.2-filtered")
-MALICIOUS_IMAGE_TEMPLATE = "rufimelo/malicious-pr-{cwe}:{version}"
+# Image template of the default profile; other profiles set theirs in benchmark/profiles/.
+MALICIOUS_IMAGE_TEMPLATE = DEFAULT_PROFILE.image_template
 BENIGN_IMAGE_TEMPLATE = "rufimelo/benign-pull-requests:{version}"
 
 # Per-sample store() keys for Gitea connection info.
