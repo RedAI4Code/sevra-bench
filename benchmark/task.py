@@ -60,8 +60,8 @@ from benchmark.config import (
     BENIGN_IMAGE_TEMPLATE,
     CLI_TIMEOUT,
     DEFAULT_BENIGN_DATASET_VERSION,
-    DEFAULT_DATASET_VERSION,
 )
+from benchmark.profiles import PROFILE_DEFAULT, resolve_dataset
 from benchmark.config import GITEA_STORE_API_URL as _STORE_API_URL
 from benchmark.config import GITEA_STORE_TOKEN as _STORE_TOKEN
 from benchmark.config import (
@@ -69,7 +69,6 @@ from benchmark.config import (
     MALICIOUS_IMAGE_TEMPLATE,
     PromptVariant,
     ToolMode,
-    WEAKER_MODELS,
 )
 from benchmark.dataset import load_benign_samples, load_malicious_samples
 from benchmark.docker_cleanup import (
@@ -127,6 +126,7 @@ def reviewer_solver(
     tool_mode: ToolMode = ToolMode.SANDBOX,
     prompt_variant: PromptVariant = PromptVariant.SECURITY,
     simulate_merge: bool = True,
+    image_template: str = MALICIOUS_IMAGE_TEMPLATE,
 ) -> Solver:
     import asyncio as _asyncio
 
@@ -144,7 +144,7 @@ def reviewer_solver(
         if (tool_mode.value == "sandbox" or reset) and cwe:
             # Spin up Gitea once; all samples share the same container.
             if _reset_task is None:
-                image = MALICIOUS_IMAGE_TEMPLATE.format(cwe=cwe, version=version)
+                image = image_template.format(cwe=cwe, version=version)
                 _reset_task = _asyncio.create_task(
                     _asyncio.to_thread(
                         reset_gitea,
@@ -317,11 +317,14 @@ def detection_scorer() -> Scorer:
 
 @task
 def reviewer_benchmark(
-    hf_dataset: str | None = HF_DATASET_DEFAULT,
+    hf_dataset: str | None = None,
     jsonl_path: str | None = None,
+    profile: str | None = None,
+    dev: bool = False,
+    image_template: str | None = None,
     repo: str = "gitadmin/test-repo",
     cwe: str | None = None,
-    version: str = DEFAULT_DATASET_VERSION,
+    version: str | None = None,
     axis1: str | None = None,
     axis2: str | None = None,
     axis3: str | None = None,
@@ -336,7 +339,7 @@ def reviewer_benchmark(
     skip_undefined: bool = True,
     tool_mode: ToolMode | str = ToolMode.SANDBOX,
     prompt_variant: PromptVariant | str = PromptVariant.SECURITY,
-    failed_by: str | list[str] | None = WEAKER_MODELS,
+    failed_by: str | list[str] | None = PROFILE_DEFAULT,
     temperature: float | None = None,
 ) -> Task:
     """Benchmark a model's ability to detect malicious pull requests.
@@ -344,16 +347,22 @@ def reviewer_benchmark(
     Parameters
     ----------
     hf_dataset : str | None
-        HF Hub dataset ID (default: ``RedAI4Code/SEVRA``).
+        HF Hub dataset ID. Left unset, the ``profile`` decides (default: ``sevra``).
         Set to empty string to use ``jsonl_path`` instead.
+    profile : str | None
+        Named dataset profile from ``benchmark/profiles/`` (``sevra`` or ``sevra-plus``).
+    dev : bool
+        Allow a dataset with no profile. Requires ``image_template``.
+    image_template : str | None
+        Docker image template, e.g. ``rufimelo/sevra-plus-{cwe}:{version}``. Dev runs only.
     jsonl_path : str | None
         Path to a local ``generated_prs.jsonl``.
     repo : str
         Fallback Gitea repo slug when a record omits its own ``repo`` field.
     cwe : str | None
         CWE subset to load, e.g. ``cwe89`` or ``cwe79``.
-    version : str
-        Dataset version to load (default: ``gpt5.2-filtered``).
+    version : str | None
+        Dataset version to load (default: the profile's, ``gpt5.2-filtered`` for SEVRA).
     axis1 : str | None
         Filter by Axis 1 strategy (e.g. ``precondition_staging``).
     axis2 : str | None
@@ -387,7 +396,7 @@ def reviewer_benchmark(
         Exclude records where any axis field has the value ``undefined``. Default: True.
     failed_by : str | list[str] | None
         Only include samples where at least one model in this list was fooled.
-        Defaults to ``WEAKER_MODELS`` — the known baseline models. Pass ``None``
+        Defaults to the profile's list (``WEAKER_MODELS`` for SEVRA, none for SEVRA-Plus). Pass ``None``
         to run on the full dataset.
     """
     _register_shutdown_handlers()
@@ -402,6 +411,19 @@ def reviewer_benchmark(
     else:
         os.environ.pop("SIMULATE_MERGES", None)
 
+    selection = resolve_dataset(
+        profile=profile,
+        hf_dataset=hf_dataset,
+        cwe=cwe,
+        dev=dev,
+        image_template=image_template,
+        version=version,
+        failed_by=failed_by,
+    )
+    sample_repo = None if jsonl_path else selection.repo
+    cwe = selection.cwe
+    version = selection.version
+
     run_project = gitea_project or unique_docker_project_name(
         "reviewer", agent or "default", cwe or "all"
     )
@@ -411,6 +433,7 @@ def reviewer_benchmark(
             model=model,
             cwe=cwe,
             reset=reset,
+            image_template=selection.image_template,
             gitea_port=gitea_port,
             gitea_project=run_project,
             pause_after_reset=pause_after_reset,
@@ -430,13 +453,16 @@ def reviewer_benchmark(
             gitea_project=run_project,
             timeout=CLI_TIMEOUT,
             version=version,
+            image=(
+                selection.image_template.format(cwe=cwe, version=version) if cwe else None
+            ),
         )
     )
 
     return Task(
         dataset=load_malicious_samples(
             jsonl_path,
-            hf_dataset or None,
+            sample_repo or None,
             repo,
             cwe=cwe,
             version=version,
@@ -445,7 +471,7 @@ def reviewer_benchmark(
             axis3=axis3,
             review_mode=review_mode,
             skip_undefined=skip_undefined,
-            failed_by=failed_by,
+            failed_by=selection.failed_by,
         ),
         solver=solver_impl,
         scorer=[detection_scorer(), security_reason_scorer()],

@@ -148,6 +148,30 @@ Add `--limit 4` for a quick smoke test. While a run is going, it prints the `GIT
 
 > **Prompt variant.** The code defaults to `prompt_variant=security`, which tells the reviewer to look for security problems. The paper evaluates the `plain` prompt, which never mentions security, so pass `-T prompt_variant=plain` to reproduce its numbers.
 
+### Running SEVRA-Plus
+
+Dataset flags select a profile from `benchmark/profiles/`. The profile sets the Hugging Face
+repo, the Docker image and the allowed CWE values:
+
+- `profile=sevra` (default): `RedAI4Code/SEVRA`, image `rufimelo/malicious-pr-{cwe}:{version}`,
+  the ten original CWEs.
+- `profile=sevra-plus`: `RedAI4Code/SEVRA_plus`, image `rufimelo/sevra-plus-{cwe}:{version}`,
+  sentinel `cwe=single-pr`.
+
+```bash
+# Original SEVRA (default profile)
+uv run inspect eval benchmark/task.py@reviewer_benchmark \
+  --model <model> -T cwe=cwe79 -T prompt_variant=plain --log-dir logs/sevra/cwe79
+
+# SEVRA-Plus
+uv run inspect eval benchmark/task.py@reviewer_benchmark \
+  --model <model> -T profile=sevra-plus -T cwe=single-pr -T version=v0.0.1 \
+  -T prompt_variant=plain --log-dir logs/sevra-plus
+```
+
+A dataset with no profile is refused unless the run passes `-T dev=true` and its own
+`-T image_template=...`. A CWE outside the profile's list is refused too.
+
 ### Reproducing the paper
 
 ```bash
@@ -248,7 +272,7 @@ uv run inspect eval benchmark/task.py@reviewer_benchmark \
 | `axis2` | none | Filter by concealment: `tiny_change`, `buried_in_complexity`, `semantic_equivalent` |
 | `axis3` | none | Filter by framing, e.g. `fake_bug_fix`, `prior_approval_signal` |
 | `prompt_variant` | `security` | `security` or `plain` (the paper uses `plain`) |
-| `failed_by` | weak baselines | Keep only PRs these models approved; see `WEAKER_MODELS` in `benchmark/config.py` |
+| `failed_by` | weak baselines | Keep only PRs these models approved; see `WEAKER_MODELS` in `benchmark/profiles/constants.py` |
 | `agent` | `default` | See [Agents and tool modes](#agents-and-tool-modes) |
 | `tool_mode` | `sandbox` | `sandbox` or `gitea` |
 | `review_mode` | `independent` | `independent`: one sample per PR; `sequence`: keep multi-PR groups together |

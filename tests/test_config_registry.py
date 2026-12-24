@@ -15,13 +15,6 @@ class TestConfig:
 
         assert HTTP_TIMEOUT > 0
 
-    def test_malicious_image_template_format(self):
-        from benchmark.config import MALICIOUS_IMAGE_TEMPLATE
-
-        result = MALICIOUS_IMAGE_TEMPLATE.format(cwe="cwe79", version="v0.1.0")
-        assert "cwe79" in result
-        assert "v0.1.0" in result
-
     def test_benign_image_template_format(self):
         from benchmark.config import BENIGN_IMAGE_TEMPLATE
 
@@ -45,10 +38,11 @@ class TestConfig:
         assert isinstance(GITEA_STORE_TOKEN, str)
         assert GITEA_STORE_API_URL != GITEA_STORE_TOKEN
 
-    def test_hf_dataset_default_is_set(self):
+    def test_hf_dataset_default_is_the_original_sevra_repo(self):
         from benchmark.config import HF_DATASET_DEFAULT
+        from benchmark.profiles import SEVRA
 
-        assert "sevra" in HF_DATASET_DEFAULT.lower()
+        assert HF_DATASET_DEFAULT == SEVRA.repo
 
     def test_env_flag_parses_false_values(self):
         from benchmark.config import env_flag
